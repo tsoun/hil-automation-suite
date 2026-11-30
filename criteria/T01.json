@@ -1,0 +1,36 @@
+{
+  // T01: staircase 0 -> 2500 -> 0 kW, 500 kW steps, 30 s hold.
+  "name": "T01 staircase 0-2500-0 kW",
+  "description": "Mean error and sigma over the last 25 % of each step, overshoot over the whole step.",
+
+  // Settling band, and the step size below which a step has no overshoot.
+  "toleranceKw": 50,
+
+  // 0, 0.5, 1, 1.5, 2, 2.5, 2, 1.5, 1, 0.5, 0 MW
+  "minSteps": 11,
+
+  "rules": [
+    {
+      "id": "mean_error",
+      "metric": "meanErrorKw",
+      "abs": true,
+      "op": "<",
+      "limit": 1.0,
+      "description": "|mean error| < 1 kW over the last 25 % of the step"
+    },
+    {
+      "id": "sigma",
+      "metric": "stdDevKw",
+      "op": "<=",
+      "limit": 5.0,
+      "description": "sigma <= 5 kW over the last 25 % of the step"
+    },
+    {
+      "id": "overshoot",
+      "metric": "overshootKw",
+      "op": "<",
+      "limit": 50.0,
+      "description": "overshoot < 50 kW (whole step; steps within the tolerance have none)"
+    }
+  ]
+}

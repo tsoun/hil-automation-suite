@@ -14,7 +14,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\criteria\T01.json" Link="T01.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Core\HilAutomationSuite.Core.csproj" />
+    <ProjectReference Include="..\Runner\HilAutomationSuite.Runner.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,7 @@
+# EV01: simulator events only, no setpoint is sent (IEC-104 is not used).
+# Meter 504u3 (LV bus) stops answering for 15 s, then the fault is cleared.
+# The POI meter (504u0), which the tool reads, is not affected.
+#
+# @seconds  action
+@10   fault meter 504u3 NoAnswer
+@25   fault clear

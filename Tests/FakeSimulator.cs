@@ -46,6 +46,11 @@ namespace HilAutomationSuite.Tests
         // Answer the next POST to this path with 500 (once).
         public string? FailPath;
 
+        // Answer 500 to every POST after this many.
+        public int? FailAfterPosts;
+
+        private int _postCount;
+
         // Hold the answer to POSTs this long.
         public TimeSpan PostDelay = TimeSpan.Zero;
 
@@ -154,6 +159,11 @@ namespace HilAutomationSuite.Tests
 
                 if (method != "POST")
                     return Error("unknown path");
+
+                _postCount++;
+
+                if (FailAfterPosts is int limit && _postCount > limit)
+                    return Error("injected failure");
 
                 if (FailPath == path)
                 {

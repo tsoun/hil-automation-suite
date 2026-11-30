@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Headless runner: runs a scenario file without the GUI, writes the
+       CSV and a JSON result, and exits with 0 (pass) or not 0 (fail). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>HilAutomationSuite.Runner</RootNamespace>
+    <AssemblyName>HilAutomationSuite.Runner</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Core\HilAutomationSuite.Core.csproj" />
+  </ItemGroup>
+
+</Project>

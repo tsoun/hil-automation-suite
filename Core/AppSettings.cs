@@ -177,6 +177,15 @@ namespace HilAutomationSuite
             return new AppSettings();
         }
 
+        // For the headless runner, with a settings file given on the
+        // command line. Unlike Load() it throws when the file can not be
+        // read: a test run must not quietly use other addresses.
+        public static AppSettings LoadFrom(string path)
+        {
+            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path))
+                ?? throw new InvalidDataException($"{path} is empty.");
+        }
+
         public void Save()
         {
             try

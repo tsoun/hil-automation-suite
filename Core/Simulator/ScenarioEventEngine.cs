@@ -150,12 +150,16 @@ namespace HilAutomationSuite
         {
             try
             {
-                foreach (ScenarioEvent scenarioEvent in _events)
+                for (int i = 0; i < _events.Count; i++)
                 {
-                    if (!await WaitUntilAsync(scenarioEvent.TimeSeconds, token))
+                    if (!await WaitUntilAsync(_events[i].TimeSeconds, token))
                         return;
 
-                    await SendAsync(scenarioEvent);
+                    double? next = i + 1 < _events.Count
+                        ? _events[i + 1].TimeSeconds
+                        : null;
+
+                    await SendAsync(_events[i], next);
                 }
             }
             catch (Exception ex)
@@ -208,7 +212,7 @@ namespace HilAutomationSuite
             }
         }
 
-        private async Task SendAsync(ScenarioEvent scenarioEvent)
+        private async Task SendAsync(ScenarioEvent scenarioEvent, double? nextEventSeconds)
         {
             SimulatorAction action = scenarioEvent.Action;
 
@@ -224,14 +228,26 @@ namespace HilAutomationSuite
             // simulator in an unknown state. The client timeout bounds it.
             SimulatorResponse response = await _client.PostAsync(action);
 
+            double completedS = _clock();
+
+            // What /status says right after, so the events file shows
+            // that the simulator really took it. A GET is read-only. It is
+            // skipped when the next event is close, to keep that one on time.
+            string state = "";
+
+            if (response.Success && (nextEventSeconds == null || nextEventSeconds - _clock() > 0.5))
+                state = await ReadStateAsync(action);
+
             RunEvent runEvent = Record(
                 RunEvent.ScenarioSource,
                 scenarioEvent.Line,
                 action,
                 scenarioEvent.TimeSeconds,
                 sentS,
+                completedS,
                 sentTime,
-                response);
+                response,
+                state);
 
             _sent++;
 
@@ -253,14 +269,41 @@ namespace HilAutomationSuite
                 Log.Info(text);
         }
 
+        private async Task<string> ReadStateAsync(SimulatorAction action)
+        {
+            StatusResult result = await _client.GetStatusAsync();
+
+            if (!result.Success || result.Status == null)
+                return $"GET /status failed: {result.Error}";
+
+            SimulatorStatus status = result.Status;
+
+            string value = action switch
+            {
+                SetFrequency => $"frequencyHz={Show(status.FrequencyHz)}",
+                SetVoltage => $"voltageKv={Show(status.VoltageKv)}",
+                SetSoc soc => $"soc[{soc.Index}]={Show(status.BessSoc.TryGetValue(soc.Index, out double v) ? v : null)}",
+                SetIrradiance => $"irradiance={Show(status.Irradiance)}",
+                SetCloudVariability => $"cloudVariability={Show(status.CloudVariability)}",
+                SetPvNoise => $"pvNoise={status.PvNoise}",
+                SetAuxLoad => $"auxKw={Show(status.AuxKw)} auxKvar={Show(status.AuxKvar)}",
+                FaultAction => status.DescribeFaults(),
+                _ => "",
+            };
+
+            return value.Length > 0 ? "GET /status: " + value : "";
+        }
+
         private RunEvent Record(
             string source,
             int? line,
             SimulatorAction action,
             double? scheduled,
             double sentS,
+            double completedS,
             DateTime sentTime,
-            SimulatorResponse response)
+            SimulatorResponse response,
+            string state = "")
         {
             var runEvent = new RunEvent(
                 Interlocked.Increment(ref _eventNumber),
@@ -270,11 +313,11 @@ namespace HilAutomationSuite
                 $"POST {action.Endpoint} {action.ToJson()}",
                 scheduled,
                 sentS,
-                _clock(),
+                completedS,
                 sentTime,
                 response.HttpStatus,
                 response.Success,
-                response.Summary);
+                state.Length > 0 ? $"{response.Summary}; {state}" : response.Summary);
 
             _sink(runEvent);
 
@@ -374,6 +417,7 @@ namespace HilAutomationSuite
                         item.Action,
                         null,
                         sentS,
+                        _clock(),
                         sentTime,
                         response);
 
