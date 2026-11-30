@@ -150,11 +150,28 @@ namespace HilAutomationSuite.Tests
         public void Dispose() => _listener.Stop();
     }
 
+    public enum IecAnswer
+    {
+        // ACT_CON (cause 7).
+        Confirm,
+
+        // Negative ACT_CON (cause 7 with the P/N bit).
+        Reject,
+
+        // Unknown IOA (cause 47, negative).
+        UnknownIoa,
+
+        // No answer at all.
+        Silent
+    }
+
     // IEC-104 server for C_SE_NC_1. Like the real simulator it drops every
     // connection shortly after STARTDT, so the client has to reconnect for
     // each setpoint.
     public sealed class FakeIec : IDisposable
     {
+        public IecAnswer Answer { get; set; } = IecAnswer.Confirm;
+
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
 
         public FakeIec(FakePlant plant, TimeSpan? dropAfterStartDt = null)
@@ -176,7 +193,7 @@ namespace HilAutomationSuite.Tests
 
                     Interlocked.Increment(ref _connections);
 
-                    _ = Task.Run(() => Serve(client, plant, drop));
+                    _ = Task.Run(() => Serve(client, plant, drop, this));
                 }
             });
         }
@@ -187,7 +204,7 @@ namespace HilAutomationSuite.Tests
 
         public int Connections => _connections;
 
-        private static void Serve(TcpClient client, FakePlant plant, TimeSpan drop)
+        private static void Serve(TcpClient client, FakePlant plant, TimeSpan drop, FakeIec server)
         {
             using (client)
             {
@@ -224,7 +241,33 @@ namespace HilAutomationSuite.Tests
                             {
                                 float mw = BitConverter.ToSingle(apdu, 13);
 
-                                plant.SetSetpointMw(mw);
+                                IecAnswer answer = server.Answer;
+
+                                if (answer is IecAnswer.Confirm)
+                                    plant.SetSetpointMw(mw);
+
+                                if (answer is not IecAnswer.Silent)
+                                {
+                                    // The same ASDU back, with the cause changed.
+                                    byte[] asdu = apdu[4..];
+
+                                    asdu[2] = answer switch
+                                    {
+                                        IecAnswer.Confirm => 7,
+                                        IecAnswer.Reject => 7 | 0x40,
+                                        _ => 47 | 0x40,
+                                    };
+
+                                    byte[] frame = new byte[6 + asdu.Length];
+
+                                    frame[0] = 0x68;
+                                    frame[1] = (byte)(4 + asdu.Length);
+                                    frame[4] = 0x02; // N(R) = 1
+
+                                    asdu.CopyTo(frame, 6);
+
+                                    stream.Write(frame);
+                                }
                             }
 
                             continue;

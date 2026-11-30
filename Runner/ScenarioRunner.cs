@@ -500,6 +500,32 @@ namespace HilAutomationSuite.Runner
                     $"{run.SetpointTime.Count} of {_scenario.Steps.Count} setpoints were sent.");
             }
 
+            if (iec != null)
+            {
+                result.Iec = new IecInfo
+                {
+                    Sent = run.SetpointTime.Count,
+                    Confirmed = iec.SetpointsConfirmed,
+                    Rejected = iec.SetpointsRejected,
+                    Unconfirmed = iec.SetpointsUnconfirmed,
+                };
+
+                // A refusal is certain: the step did not happen.
+                if (iec.SetpointsRejected > 0)
+                {
+                    result.Errors.Add(
+                        $"{iec.SetpointsRejected} setpoint(s) were rejected by the IEC-104 peer.");
+                }
+
+                // No answer may only mean the peer does not confirm.
+                if (iec.SetpointsUnconfirmed > 0)
+                {
+                    result.Warnings.Add(
+                        $"{iec.SetpointsUnconfirmed} of {run.SetpointTime.Count} setpoint(s) " +
+                        "got no confirmation (ACT_CON) from the IEC-104 peer.");
+                }
+            }
+
             if (engine != null)
             {
                 if (engine.Sent != engine.Total && result.Errors.Count == 0)
@@ -589,8 +615,18 @@ namespace HilAutomationSuite.Runner
                 $"Run finished after {result.DurationS:F1} s, {result.Samples} samples, " +
                 $"{result.Setpoints.Count} setpoints, {steps.Count} steps.");
 
+            if (result.Iec is IecInfo iecInfo)
+            {
+                _out.WriteLine(
+                    $"IEC-104: {iecInfo.Sent} setpoints sent, {iecInfo.Confirmed} confirmed, " +
+                    $"{iecInfo.Rejected} rejected, {iecInfo.Unconfirmed} without confirmation.");
+            }
+
             foreach (string error in result.Errors)
                 _out.WriteLine($"ERROR: {error}");
+
+            foreach (string warning in result.Warnings)
+                _out.WriteLine($"WARNING: {warning}");
 
             if (result.Simulator is { RestoreNeeded: true } sim)
             {

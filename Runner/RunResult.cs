@@ -28,6 +28,12 @@ namespace HilAutomationSuite.Runner
         // normal run.
         public List<string> Errors { get; set; } = new();
 
+        // Worth a look, but not a failure (e.g. setpoints without
+        // confirmation from the IEC-104 peer).
+        public List<string> Warnings { get; set; } = new();
+
+        public IecInfo? Iec { get; set; }
+
         public List<SetpointInfo> Setpoints { get; set; } = new();
         public List<StepInfo> Steps { get; set; } = new();
         public List<EventInfo> Events { get; set; } = new();
@@ -62,6 +68,15 @@ namespace HilAutomationSuite.Runner
         public string? Iec { get; set; }
         public string Modbus { get; set; } = "";
         public string? Simulator { get; set; }
+    }
+
+    // Answers of the IEC-104 peer to the setpoints (ACT_CON).
+    public sealed class IecInfo
+    {
+        public int Sent { get; set; }
+        public int Confirmed { get; set; }
+        public int Rejected { get; set; }
+        public int Unconfirmed { get; set; }
     }
 
     public sealed class FilesInfo

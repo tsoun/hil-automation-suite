@@ -54,6 +54,41 @@ namespace HilAutomationSuite
         private readonly object _seqLock = new();
         private readonly object _streamLock = new();
 
+        // -------------------------------------------------------------
+        // Confirmation of the setpoints (ACT_CON)
+        // -------------------------------------------------------------
+
+        // A peer that accepts C_SE_NC_1 answers with the same ASDU and
+        // cause 7 (activation confirmation), with the P/N bit set when it
+        // refuses. Without this check "sent" only means that the socket
+        // write worked.
+        public static readonly TimeSpan ConfirmationTimeout =
+            TimeSpan.FromSeconds(2);
+
+        private const byte COT_ACTIVATION_CON = 7;
+        private const byte COT_ACTIVATION_TERM = 10;
+        private const byte COT_NEGATIVE = 0x40;
+
+        // The setpoint that waits for its confirmation. Set by the
+        // setpoint thread, resolved by the receive thread or by the
+        // timeout check of the setpoint thread.
+        private readonly object _confirmLock = new();
+        private PendingSetpoint? _pending;
+
+        private sealed record PendingSetpoint(double ValueMw, DateTime SentAt);
+
+        private int _confirmed;
+        private int _rejected;
+        private int _unconfirmed;
+        private volatile SetpointConfirmation _lastConfirmation;
+
+        public int SetpointsConfirmed => _confirmed;
+        public int SetpointsRejected => _rejected;
+        public int SetpointsUnconfirmed => _unconfirmed;
+
+        // Of the last setpoint sent.
+        public SetpointConfirmation LastConfirmation => _lastConfirmation;
+
         public event Action<double>? SetpointSent;
         public event Action<byte[]>? IFrameReceived;
         public event Action? Connected;
@@ -141,6 +176,8 @@ namespace HilAutomationSuite
             _running = false;
             _linkActive = false;
 
+            CheckConfirmationTimeout();
+
             try
             {
                 if (_stream != null)
@@ -174,7 +211,7 @@ namespace HilAutomationSuite
                 // value is in MW.
                 // This is what the simulator expects.
                 // -----------------------------------------
-                SendCSeNc1(value);
+                SendTrackedSetpoint(value);
 
                 // -----------------------------------------
                 // Convert MW -> kW ONLY for display.
@@ -447,14 +484,177 @@ namespace HilAutomationSuite
 
             IFrameReceived?.Invoke(apdu);
 
-            if (apdu.Length >= 8)
+            if (apdu.Length >= 9)
             {
                 byte typeId = apdu[6];
+                byte cot = apdu[8];
 
                 Log.Debug(
                     $"Received IEC-104 I-frame. " +
-                    $"Type ID = {typeId}");
+                    $"Type ID = {typeId}, COT = {cot & 0x3F}" +
+                    ((cot & COT_NEGATIVE) != 0 ? " (negative)" : ""));
+
+                if (typeId == TYPE_C_SE_NC_1)
+                    HandleSetpointAnswer(apdu);
             }
+        }
+
+        // The answer of the peer to a C_SE_NC_1: confirmation,
+        // refusal or termination.
+        private void HandleSetpointAnswer(
+            byte[] apdu)
+        {
+            if (apdu.Length < 15)
+                return;
+
+            int cause = apdu[8] & 0x3F;
+            bool negative = (apdu[8] & COT_NEGATIVE) != 0;
+
+            ushort commonAddress =
+                (ushort)(apdu[10] | (apdu[11] << 8));
+
+            uint ioa =
+                (uint)(apdu[12] | (apdu[13] << 8) | (apdu[14] << 16));
+
+            if (commonAddress != _commonAddress ||
+                ioa != _informationObjectAddress)
+            {
+                Log.Warning(
+                    $"IEC-104 answer for CA {commonAddress}, IOA {ioa} " +
+                    $"(cause {cause}), but the setpoint goes to CA " +
+                    $"{_commonAddress}, IOA {_informationObjectAddress}. Ignored.");
+
+                return;
+            }
+
+            if (cause == COT_ACTIVATION_TERM)
+            {
+                Log.Debug("IEC-104 setpoint: activation termination.");
+                return;
+            }
+
+            // 7 is the confirmation; 44-47 (unknown type, cause, common
+            // address or IOA) are refusals even without the P/N bit.
+            bool refused = negative || cause >= 44;
+
+            if (cause != COT_ACTIVATION_CON && !refused)
+            {
+                Log.Debug($"IEC-104 setpoint answer with cause {cause}.");
+                return;
+            }
+
+            PendingSetpoint? pending;
+
+            lock (_confirmLock)
+            {
+                pending = _pending;
+                _pending = null;
+            }
+
+            if (pending == null)
+            {
+                Log.Warning(
+                    $"IEC-104 {(refused ? "refusal" : "confirmation")} " +
+                    $"(cause {cause}) for a setpoint that was not waiting " +
+                    "for one, e.g. after the timeout.");
+
+                return;
+            }
+
+            double ms = (DateTime.Now - pending.SentAt).TotalMilliseconds;
+
+            if (refused)
+            {
+                Interlocked.Increment(ref _rejected);
+                _lastConfirmation = SetpointConfirmation.Rejected;
+
+                Log.Error(
+                    $"Setpoint {pending.ValueMw:F4} MW REJECTED by the " +
+                    $"IEC-104 peer ({CauseName(cause)}" +
+                    (negative ? ", negative confirmation" : "") +
+                    $", after {ms:F0} ms).");
+            }
+            else
+            {
+                Interlocked.Increment(ref _confirmed);
+                _lastConfirmation = SetpointConfirmation.Confirmed;
+
+                Log.Info(
+                    $"Setpoint {pending.ValueMw:F4} MW confirmed by the " +
+                    $"IEC-104 peer (ACT_CON after {ms:F0} ms).");
+            }
+        }
+
+        private static string CauseName(int cause) =>
+            cause switch
+            {
+                7 => "cause 7, activation confirmation",
+                44 => "cause 44, unknown type",
+                45 => "cause 45, unknown cause of transmission",
+                46 => "cause 46, unknown common address",
+                47 => "cause 47, unknown IOA",
+                _ => $"cause {cause}"
+            };
+
+        // Sends the setpoint and starts waiting for its confirmation. The
+        // wait starts before the write, so a fast answer is not missed.
+        private void SendTrackedSetpoint(
+            double valueMw)
+        {
+            CheckConfirmationTimeout();
+
+            var pending = new PendingSetpoint(valueMw, DateTime.Now);
+
+            lock (_confirmLock)
+                _pending = pending;
+
+            _lastConfirmation = SetpointConfirmation.Pending;
+
+            try
+            {
+                SendCSeNc1(valueMw);
+            }
+            catch
+            {
+                lock (_confirmLock)
+                {
+                    if (_pending == pending)
+                        _pending = null;
+                }
+
+                _lastConfirmation = SetpointConfirmation.None;
+
+                throw;
+            }
+        }
+
+        // A setpoint whose confirmation did not come in time. Called by
+        // the setpoint thread on every pass and by Stop().
+        private void CheckConfirmationTimeout()
+        {
+            PendingSetpoint? expired = null;
+
+            lock (_confirmLock)
+            {
+                if (_pending != null &&
+                    DateTime.Now - _pending.SentAt >= ConfirmationTimeout)
+                {
+                    expired = _pending;
+                    _pending = null;
+                }
+            }
+
+            if (expired == null)
+                return;
+
+            Interlocked.Increment(ref _unconfirmed);
+            _lastConfirmation = SetpointConfirmation.NoAnswer;
+
+            Log.Warning(
+                $"Setpoint {expired.ValueMw:F4} MW: no confirmation " +
+                $"(ACT_CON) from the IEC-104 peer within " +
+                $"{ConfirmationTimeout.TotalSeconds:0} s. It may not have " +
+                "been applied.");
         }
 
         private void KeepAliveLoop()
@@ -497,6 +697,8 @@ namespace HilAutomationSuite
                 {
                     DateTime now =
                         DateTime.Now;
+
+                    CheckConfirmationTimeout();
 
                     _nextSendTime = nextSendTime;
 
@@ -562,7 +764,7 @@ namespace HilAutomationSuite
                                     step.ValueMw;
 
                                 // Send to simulator in MW.
-                                SendCSeNc1(value);
+                                SendTrackedSetpoint(value);
 
                                 pendingStep = null;
 
@@ -1025,5 +1227,22 @@ namespace HilAutomationSuite
             U
         }
     }
-}
 
+    public enum SetpointConfirmation
+    {
+        // Nothing sent yet.
+        None,
+
+        // Sent, waiting for the answer.
+        Pending,
+
+        // ACT_CON received.
+        Confirmed,
+
+        // Negative confirmation, or cause 44-47.
+        Rejected,
+
+        // No answer within Iec104Client.ConfirmationTimeout.
+        NoAnswer
+    }
+}

@@ -509,6 +509,15 @@ namespace HilAutomationSuite
         private void StopClients()
         {
             _iecClient?.Stop();
+
+            if (_iecClient != null)
+            {
+                Log.Info(
+                    $"IEC-104 setpoints: {_iecClient.SetpointsConfirmed} confirmed, " +
+                    $"{_iecClient.SetpointsRejected} rejected, " +
+                    $"{_iecClient.SetpointsUnconfirmed} without confirmation.");
+            }
+
             _iecClient = null;
             _setpointSource = null;
 
@@ -1149,9 +1158,18 @@ namespace HilAutomationSuite
                 return;
             }
 
+            // Whether the peer confirmed the last setpoint (ACT_CON).
+            (string confirmation, Brush? warning) = _iecClient.LastConfirmation switch
+            {
+                SetpointConfirmation.Confirmed => (", last setpoint confirmed", null),
+                SetpointConfirmation.Rejected => (", last setpoint REJECTED", Brushes.Firebrick),
+                SetpointConfirmation.NoAnswer => (", last setpoint NOT confirmed", Brushes.DarkOrange),
+                _ => ("", (Brush?)null)
+            };
+
             if (_iecClient.IsFinished)
             {
-                SetIecStatus("IEC-104: Scenario finished", Brushes.SteelBlue);
+                SetIecStatus($"IEC-104: Scenario finished{confirmation}", warning ?? Brushes.SteelBlue);
                 return;
             }
 
@@ -1172,7 +1190,7 @@ namespace HilAutomationSuite
             if (_iecClient.LastConnectFailed)
                 SetIecStatus($"IEC-104: Connect failed, retry in {seconds} s", Brushes.Firebrick);
             else
-                SetIecStatus($"IEC-104: {next} in {seconds} s", Brushes.Green);
+                SetIecStatus($"IEC-104: {next} in {seconds} s{confirmation}", warning ?? Brushes.Green);
         }
 
         private void UpdateModbusStatus()
