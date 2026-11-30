@@ -26,6 +26,10 @@ namespace HilAutomationSuite
         public List<double> OutputTime { get; } = new();
         public List<double> OutputValues { get; } = new();
 
+        // Simulator actions sent during the run (scenario events and
+        // the restore at the end), in the order they were sent.
+        public List<RunEvent> Events { get; } = new();
+
         // Seconds from the start to the end of the recording. For the
         // live run this is "now" until the run is stopped.
         public double EndTime { get; set; }

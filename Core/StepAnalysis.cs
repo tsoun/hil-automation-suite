@@ -18,7 +18,11 @@ namespace HilAutomationSuite
         double? MeanErrorKw,
         double? RmsErrorKw,
         int SteadySamples,
-        bool IsComplete)
+        bool IsComplete,
+        // Sample standard deviation (n-1) of the output over the same
+        // last quarter. Null with fewer than two samples. Unlike the
+        // RMS error it does not include the mean error.
+        double? StdDevKw = null)
     {
         public double DeltaKw => ToKw - FromKw;
     }
@@ -194,6 +198,7 @@ namespace HilAutomationSuite
 
             double? meanError = null;
             double? rmsError = null;
+            double? stdDev = null;
             int steadySamples = 0;
 
             if (samples > 0)
@@ -221,6 +226,17 @@ namespace HilAutomationSuite
 
                 meanError = sum / steadySamples;
                 rmsError = Math.Sqrt(sumSquares / steadySamples);
+
+                if (steadySamples >= 2)
+                {
+                    // Of the error, which differs from the output by a
+                    // constant, so the spread is the same.
+                    double variance =
+                        (sumSquares - steadySamples * meanError.Value * meanError.Value) /
+                        (steadySamples - 1);
+
+                    stdDev = Math.Sqrt(Math.Max(0, variance));
+                }
             }
 
             return new StepResult(
@@ -239,7 +255,8 @@ namespace HilAutomationSuite
                 meanError,
                 rmsError,
                 steadySamples,
-                isComplete);
+                isComplete,
+                stdDev);
         }
 
         // Mean output over [windowStart, index), or the last sample

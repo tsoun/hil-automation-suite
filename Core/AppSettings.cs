@@ -80,6 +80,16 @@ namespace HilAutomationSuite
         public int ModbusRegisterAddress { get => _modbusRegisterAddress; set => SetProperty(ref _modbusRegisterAddress, value); }
 
         // -------------------------------------------------------------
+        // Simulator HTTP API (scenario events and their restore)
+        // -------------------------------------------------------------
+
+        private string _simulatorIp = "192.0.2.20";
+        private int _simulatorPort = 8090;
+
+        public string SimulatorIp { get => _simulatorIp; set => SetProperty(ref _simulatorIp, value); }
+        public int SimulatorPort { get => _simulatorPort; set => SetProperty(ref _simulatorPort, value); }
+
+        // -------------------------------------------------------------
         // Recording
         // -------------------------------------------------------------
 

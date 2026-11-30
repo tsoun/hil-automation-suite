@@ -110,7 +110,25 @@ namespace HilAutomationSuite
 
             run.EndTime = lastTime;
 
+            LoadEvents(run, path);
+
             return run;
+        }
+
+        // The events file next to the CSV, if there is one. A damaged
+        // events file must not make the run unreadable.
+        private static void LoadEvents(
+            RunData run,
+            string path)
+        {
+            try
+            {
+                run.Events.AddRange(EventCsv.LoadFor(path));
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or OverflowException)
+            {
+                Log.Warning($"Events of {Path.GetFileName(path)} not loaded: {ex.Message}");
+            }
         }
 
         private static int RequiredColumn(

@@ -21,6 +21,9 @@ namespace HilAutomationSuite
         private readonly List<double> _outputTime = new();
         private readonly List<double> _outputValues = new();
 
+        // Simulator actions of the scenario, on the same clock.
+        private readonly List<RunEvent> _events = new();
+
         public DateTime StartTime { get; } = DateTime.Now;
 
         // Seconds since the run started.
@@ -47,6 +50,14 @@ namespace HilAutomationSuite
             }
         }
 
+        public void AddEvent(RunEvent runEvent)
+        {
+            lock (_lock)
+            {
+                _events.Add(runEvent);
+            }
+        }
+
         // Appends the samples added since the previous call. The run's
         // own counts are the read position, so only this method may
         // add to it.
@@ -65,6 +76,9 @@ namespace HilAutomationSuite
                     run.OutputTime.Add(_outputTime[i]);
                     run.OutputValues.Add(_outputValues[i]);
                 }
+
+                for (int i = run.Events.Count; i < _events.Count; i++)
+                    run.Events.Add(_events[i]);
             }
         }
     }
