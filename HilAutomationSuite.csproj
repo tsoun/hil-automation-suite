@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -11,8 +11,19 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!-- The other projects live in sub-folders of this one. -->
   <ItemGroup>
-    <PackageReference Include="NModbus" Version="3.0.83" />
+    <Compile Remove="Core\**;Runner\**;Tests\**" />
+    <EmbeddedResource Remove="Core\**;Runner\**;Tests\**" />
+    <None Remove="Core\**;Runner\**;Tests\**" />
+    <Page Remove="Core\**;Runner\**;Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="Core\HilAutomationSuite.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="ScottPlot.WPF" Version="5.1.59" />
     <PackageReference Include="WPF-UI" Version="4.0.3" />
   </ItemGroup>
