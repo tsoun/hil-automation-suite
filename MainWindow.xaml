@@ -345,7 +345,7 @@
 
                                 <!-- Custom list -->
                                 <StackPanel Visibility="{Binding IsCustomMode, Converter={StaticResource Visible}}">
-                                    <TextBlock Margin="0,4" Style="{StaticResource Hint}" Text="One step per line: MW  seconds" />
+                                    <TextBlock Margin="0,4" Style="{StaticResource Hint}" Text="One step per line: MW  seconds. Simulator event: @seconds action ... (e.g. @20 irradiance 40, see docs/SCENARIOS.md)" TextWrapping="Wrap" />
                                     <TextBox
                                         Height="150"
                                         Margin="0,4"
@@ -437,6 +437,40 @@
                                         SpinButtonPlacementMode="Hidden"
                                         ToolTip="Holding register, I32 high word first, kW × 1000"
                                         Value="{Binding Settings.ModbusRegisterAddress, Converter={StaticResource Number}, Mode=TwoWay}" />
+                                </Grid>
+                            </StackPanel>
+                        </ui:Card>
+
+                        <!-- Simulator HTTP API, only used by scenario events (@...) -->
+                        <ui:Card Margin="0,0,0,8" Padding="14,10" IsEnabled="{Binding IsStopped}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="Simulator HTTP (scenario events)" />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="125" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Grid.Column="0" Style="{StaticResource FieldLabel}" Text="Address" />
+                                    <Grid Grid.Column="1" Margin="0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="64" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Text="{Binding Settings.SimulatorIp, UpdateSourceTrigger=PropertyChanged}" ToolTip="IP address" />
+                                        <TextBlock Grid.Column="1" Margin="4,0" VerticalAlignment="Center" Text=":" />
+                                        <ui:NumberBox
+                                            Grid.Column="2"
+                                            ClearButtonEnabled="False"
+                                            MaxDecimalPlaces="0"
+                                            Maximum="65535"
+                                            Minimum="1"
+                                            SpinButtonPlacementMode="Hidden"
+                                            ToolTip="Port"
+                                            Value="{Binding Settings.SimulatorPort, Converter={StaticResource Number}, Mode=TwoWay}" />
+                                    </Grid>
                                 </Grid>
                             </StackPanel>
                         </ui:Card>
@@ -771,6 +805,8 @@
 
                     <Ellipse Width="9" Height="9" Margin="20,0,6,0" Fill="{Binding ModbusStatusBrush}" />
                     <TextBlock Text="{Binding ModbusStatusText}" />
+
+                    <TextBlock Margin="20,0,0,0" Text="{Binding SimulatorStatusText}" Visibility="{Binding HasSimulatorStatus, Converter={StaticResource Visible}}" />
 
                     <TextBlock Margin="20,0,0,0" Style="{StaticResource Hint}" Text="{Binding RunTimeText}" />
                     <TextBlock Margin="20,0,0,0" Style="{StaticResource Hint}" Text="{Binding SamplesText}" />

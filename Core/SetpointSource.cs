@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace HilAutomationSuite
 {
     // Order matches the items of the "Mode" combo box.
@@ -169,78 +167,6 @@ namespace HilAutomationSuite
                 .Select(v => new SetpointStep(v, hold))
                 .ToList();
         }
-
-        // One step per line: "<MW> <seconds>", separated by spaces,
-        // a tab or ';'. Either '.' or ',' works as decimal separator.
-        // Everything after '#' is a comment.
-        public static bool TryParse(
-            string text,
-            out List<SetpointStep> steps,
-            out string error)
-        {
-            steps = new List<SetpointStep>();
-
-            string[] lines = text.Split('\n');
-
-            for (int n = 0; n < lines.Length; n++)
-            {
-                string line = lines[n];
-
-                int comment = line.IndexOf('#');
-
-                if (comment >= 0)
-                    line = line[..comment];
-
-                string[] parts = line.Split(
-                    new[] { ' ', '\t', ';', '\r' },
-                    StringSplitOptions.RemoveEmptyEntries);
-
-                if (parts.Length == 0)
-                    continue;
-
-                if (parts.Length != 2 ||
-                    !TryParseNumber(parts[0], out double valueMw) ||
-                    !TryParseNumber(parts[1], out double seconds))
-                {
-                    error = $"Line {n + 1}: expected \"MW seconds\".";
-                    return false;
-                }
-
-                if (seconds <= 0)
-                {
-                    error = $"Line {n + 1}: hold time must be above 0 s.";
-                    return false;
-                }
-
-                steps.Add(new SetpointStep(
-                    valueMw,
-                    TimeSpan.FromSeconds(seconds)));
-
-                if (steps.Count > MaxSteps)
-                {
-                    error = $"At most {MaxSteps} steps are allowed.";
-                    return false;
-                }
-            }
-
-            if (steps.Count == 0)
-            {
-                error = "Enter at least one step.";
-                return false;
-            }
-
-            error = "";
-            return true;
-        }
-
-        private static bool TryParseNumber(
-            string text,
-            out double value) =>
-            double.TryParse(
-                text.Replace(',', '.'),
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out value);
 
         public static TimeSpan TotalDuration(
             IEnumerable<SetpointStep> steps) =>

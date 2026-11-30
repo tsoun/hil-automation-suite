@@ -48,6 +48,18 @@ namespace HilAutomationSuite
 
             _vm.PropertyChanged += Vm_PropertyChanged;
 
+            _vm.SimulatorRestored += report =>
+            {
+                if (!report.Ok)
+                {
+                    ShowError(
+                        "Simulator not restored",
+                        "The simulator could not be put back as it was:\n\n" +
+                        string.Join("\n", report.Problems) +
+                        "\n\nCheck it and fix it by hand (see the log).");
+                }
+            };
+
             _vm.StepRowsAppended += () =>
                 stepGrid.ScrollIntoView(_vm.StepRows[^1]);
 
@@ -121,10 +133,22 @@ namespace HilAutomationSuite
         // Start / Stop
         // -------------------------------------------------------------
 
-        private void Start_Click(
+        // Set while the plan is being read or shown, so a second click
+        // on Start does nothing. (Not IsEnabled: that is bound.)
+        private bool _confirming;
+
+        private async void Start_Click(
             object sender,
             RoutedEventArgs e)
         {
+            if (_confirming)
+                return;
+
+            // Events change a shared simulator, so the user sees what will
+            // be sent and how it is undone before anything starts.
+            if (_vm.ScenarioHasEvents && !await ConfirmSimulatorEventsAsync())
+                return;
+
             if (!_vm.TryStart(out string error))
             {
                 MessageBox.Show(
@@ -133,6 +157,78 @@ namespace HilAutomationSuite
                     "Invalid settings",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
+            }
+        }
+
+        // False when the user declined or the plan can not run.
+        private async Task<bool> ConfirmSimulatorEventsAsync()
+        {
+            _confirming = true;
+
+            try
+            {
+                string? shown = null;
+
+                // The baseline is read again after the answer, as late as
+                // possible. If the plan changed meanwhile, ask again.
+                while (true)
+                {
+                    SimulatorPlan plan;
+
+                    try
+                    {
+                        plan = await _vm.PrepareSimulatorPlanAsync();
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or SimulatorUnavailableException)
+                    {
+                        MessageBox.Show(
+                            this,
+                            ex.Message,
+                            "Simulator events",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+
+                        return false;
+                    }
+
+                    string text = plan.ToText();
+
+                    if (!plan.CanRun)
+                    {
+                        MessageBox.Show(
+                            this,
+                            text,
+                            "Simulator events can not run",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+
+                        return false;
+                    }
+
+                    if (text == shown)
+                    {
+                        _vm.ConfirmSimulatorPlan();
+
+                        return true;
+                    }
+
+                    MessageBoxResult answer = MessageBox.Show(
+                        this,
+                        text + "\nSend these to the simulator and start the run?",
+                        "Confirm simulator events",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning,
+                        MessageBoxResult.No);
+
+                    if (answer != MessageBoxResult.Yes)
+                        return false;
+
+                    shown = text;
+                }
+            }
+            finally
+            {
+                _confirming = false;
             }
         }
 
@@ -391,7 +487,7 @@ namespace HilAutomationSuite
                 return;
             }
 
-            SaveCsvFile(
+            string? path = SaveCsvFile(
                 "Save CSV",
                 $"{live.FileStem}.csv",
                 writer =>
@@ -400,6 +496,24 @@ namespace HilAutomationSuite
 
                     new RunCsvWriter().WriteNewRows(live.Run, writer);
                 });
+
+            // The simulator events of the run go next to it.
+            if (path != null && live.Run.Events.Count > 0)
+            {
+                try
+                {
+                    using var events = new EventCsvWriter(EventCsv.SidecarPath(path));
+
+                    foreach (RunEvent runEvent in live.Run.Events)
+                        events.Append(runEvent);
+
+                    Log.Info($"Simulator events saved to {events.Path}");
+                }
+                catch (Exception ex)
+                {
+                    ShowError("Could not save the events", ex.Message);
+                }
+            }
         }
 
         private void SaveImage_Click(
@@ -429,8 +543,9 @@ namespace HilAutomationSuite
             }
         }
 
-        // Asks for a file name, then writes the file.
-        private void SaveCsvFile(
+        // Asks for a file name, then writes the file. Returns the path,
+        // or null when cancelled or failed.
+        private string? SaveCsvFile(
             string title,
             string fileName,
             Action<TextWriter> write)
@@ -444,7 +559,7 @@ namespace HilAutomationSuite
             };
 
             if (dialog.ShowDialog(this) != true)
-                return;
+                return null;
 
             try
             {
@@ -454,10 +569,14 @@ namespace HilAutomationSuite
                 }
 
                 Log.Info($"CSV saved to {dialog.FileName}");
+
+                return dialog.FileName;
             }
             catch (Exception ex)
             {
                 ShowError("Could not save CSV", ex.Message);
+
+                return null;
             }
         }
 
@@ -588,6 +707,8 @@ namespace HilAutomationSuite
                 setpoint.ConnectStyle = ScottPlot.ConnectStyle.StepHorizontal;
             }
 
+            AddEventsToPlot(entry);
+
             if (run.OutputTime.Count > 0)
             {
                 // SignalXY only draws what fits the pixels, so long
@@ -613,6 +734,28 @@ namespace HilAutomationSuite
                 output.MarkerSize = 0;
 
                 chart.Plot.Add.Plottable(output);
+            }
+        }
+
+        // A dashed vertical line at the time each simulator action was
+        // really sent; the restore at the end is drawn lighter.
+        private void AddEventsToPlot(RunEntry entry)
+        {
+            bool first = true;
+
+            foreach (RunEvent runEvent in entry.Run.Events)
+            {
+                bool restore = runEvent.Source == RunEvent.RestoreSource;
+
+                var line = chart.Plot.Add.VerticalLine(runEvent.SentS);
+
+                line.Color = (entry.IsLive ? ScottPlot.Colors.Gray : entry.Color)
+                    .WithAlpha(restore ? 0.35 : 0.8);
+                line.LineWidth = 1;
+                line.LinePattern = ScottPlot.LinePattern.Dashed;
+                line.LegendText = first && entry.IsLive ? "Simulator event" : "";
+
+                first = false;
             }
         }
 

@@ -6,3 +6,4 @@ obj/
 saves/
 results/
 .vscode/
+*_wpftmp.csproj

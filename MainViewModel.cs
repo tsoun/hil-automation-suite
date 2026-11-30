@@ -56,6 +56,20 @@ namespace HilAutomationSuite
         private ISetpointSource? _setpointSource;
         private ModbusReader? _modbusReader;
 
+        // Simulator events. The engine and client exist from the
+        // confirmation (GET /status only) until the restore after the
+        // run has finished.
+        private ScenarioEventEngine? _events;
+        private SimulatorClient? _eventsClient;
+        private EventCsvWriter? _eventWriter;
+        private bool _eventsConfirmed;
+        private bool _eventsEndNotified;
+
+        // Restore after the run, in the background.
+        private Task? _restoreTask;
+        private RestoreReport? _lastRestore;
+        private bool _restoreReported;
+
         private RunEntry? _live;
         private RunEntry? _analyzedRun;
         private ObservableCollection<StepRow> _stepRows = new();
@@ -73,6 +87,8 @@ namespace HilAutomationSuite
         private string _runTimeText = "";
         private string _samplesText = "";
         private string _valuesText = "";
+        private string _simulatorStatusText = "";
+        private bool _hasSimulatorStatus;
 
         public MainViewModel()
         {
@@ -160,25 +176,57 @@ namespace HilAutomationSuite
             if (IsRandomMode)
                 return;
 
-            if (TryBuildScenarioSteps(
-                    out List<SetpointStep> steps,
+            if (TryBuildScenario(
+                    out ScenarioDefinition scenario,
                     out string error))
             {
                 TimeSpan duration =
-                    ScenarioSetpointSource.TotalDuration(steps);
+                    ScenarioSetpointSource.TotalDuration(scenario.Steps);
 
                 ScenarioHasError = false;
 
-                ScenarioSummary =
-                    $"{steps.Count} steps, " +
-                    $"{ScenarioSetpointSource.FormatDuration(duration)}" +
-                    (Settings.ScenarioRepeat ? " per cycle" : " total");
+                string events = scenario.HasEvents
+                    ? $"{scenario.Events.Count} simulator events (last at " +
+                      $"{scenario.LastEventSeconds:0.#} s)"
+                    : "";
+
+                ScenarioSummary = scenario.HasSteps
+                    ? $"{scenario.Steps.Count} steps, " +
+                      $"{ScenarioSetpointSource.FormatDuration(duration)}" +
+                      (Settings.ScenarioRepeat ? " per cycle" : " total") +
+                      (events.Length > 0 ? ", " + events : "")
+                    : $"No setpoint steps, {events}";
             }
             else
             {
                 ScenarioHasError = true;
                 ScenarioSummary = error;
             }
+        }
+
+        // The scenario of the current mode: steps and, for Custom, the
+        // simulator events.
+        private bool TryBuildScenario(
+            out ScenarioDefinition scenario,
+            out string error)
+        {
+            if (Settings.SetpointMode == SetpointMode.Custom)
+            {
+                return ScenarioParser.TryParse(
+                    Settings.CustomSteps,
+                    out scenario,
+                    out error);
+            }
+
+            bool ok = TryBuildScenarioSteps(
+                out List<SetpointStep> steps,
+                out error);
+
+            scenario = new ScenarioDefinition(
+                steps,
+                Array.Empty<ScenarioEvent>());
+
+            return ok;
         }
 
         private bool TryBuildScenarioSteps(
@@ -219,12 +267,6 @@ namespace HilAutomationSuite
                     error = "";
                     return true;
 
-                case SetpointMode.Custom:
-                    return ScenarioSetpointSource.TryParse(
-                        Settings.CustomSteps,
-                        out steps,
-                        out error);
-
                 default:
                     steps = new List<SetpointStep>();
                     error = "Not a scenario mode.";
@@ -232,8 +274,9 @@ namespace HilAutomationSuite
             }
         }
 
-        // Only called after ValidateSettings succeeded.
-        private ISetpointSource CreateSetpointSource()
+        // Only called after ValidateSettings succeeded. Null when the
+        // scenario has no setpoint steps (simulator events only).
+        private ISetpointSource? CreateSetpointSource()
         {
             if (Settings.SetpointMode == SetpointMode.Random)
             {
@@ -243,10 +286,13 @@ namespace HilAutomationSuite
                     TimeSpan.FromSeconds(Settings.SendPeriodSeconds));
             }
 
-            TryBuildScenarioSteps(out List<SetpointStep> steps, out _);
+            TryBuildScenario(out ScenarioDefinition scenario, out _);
+
+            if (!scenario.HasSteps)
+                return null;
 
             return new ScenarioSetpointSource(
-                steps,
+                scenario.Steps,
                 Settings.ScenarioRepeat);
         }
 
@@ -284,10 +330,28 @@ namespace HilAutomationSuite
                     return false;
                 }
             }
-            else if (!TryBuildScenarioSteps(out _, out string scenarioError))
+            else if (!TryBuildScenario(out ScenarioDefinition scenario, out string scenarioError))
             {
                 error = scenarioError;
                 return false;
+            }
+            else if (scenario.HasEvents)
+            {
+                Settings.SimulatorIp = Settings.SimulatorIp.Trim();
+
+                if (Settings.SimulatorIp.Length == 0)
+                {
+                    error = "Enter the simulator HTTP IP address.";
+                    return false;
+                }
+
+                // The events would be sent once, while the setpoints
+                // go round again, and the restore only happens at the end.
+                if (Settings.ScenarioRepeat)
+                {
+                    error = "\"Repeat when finished\" can not be used with simulator events.";
+                    return false;
+                }
             }
 
             error = "";
@@ -305,6 +369,31 @@ namespace HilAutomationSuite
             if (!ValidateSettings(out error))
                 return false;
 
+            if (_restoreTask is { IsCompleted: false })
+            {
+                error =
+                    "The simulator is still being restored after the " +
+                    "previous run. Wait a few seconds.";
+
+                return false;
+            }
+
+            TryBuildScenario(out ScenarioDefinition scenario, out _);
+
+            // Events are only ever sent after the user saw the plan for
+            // exactly these events.
+            if (!scenario.HasEvents)
+            {
+                DiscardPreparedEvents();
+            }
+            else if (!_eventsConfirmed ||
+                     _events == null ||
+                     !_events.ScheduledEvents.SequenceEqual(scenario.Events))
+            {
+                error = "The simulator events have not been confirmed.";
+                return false;
+            }
+
             Settings.Save();
 
             _data = new SimulationData();
@@ -317,20 +406,26 @@ namespace HilAutomationSuite
             _setpointSource = CreateSetpointSource();
 
             Log.Info(
-                $"Run started. IEC-104 {Settings.IecIp}:{Settings.IecPort}, " +
-                $"{_setpointSource.Description}. Modbus " +
+                (_setpointSource != null
+                    ? $"Run started. IEC-104 {Settings.IecIp}:{Settings.IecPort}, " +
+                      $"{_setpointSource.Description}. Modbus "
+                    : "Run started without setpoints (simulator events only). Modbus ") +
                 $"{Settings.ModbusIp}:{Settings.ModbusPort}, " +
                 $"HR {Settings.ModbusRegisterAddress}.");
 
             StartAutoSave();
 
-            _iecClient = new Iec104Client(
-                Settings.IecIp,
-                Settings.IecPort,
-                (ushort)Settings.IecCommonAddress,
-                (uint)Settings.IecInformationObjectAddress,
-                _data,
-                _setpointSource);
+            // Without setpoint steps nothing is sent over IEC-104.
+            if (_setpointSource != null)
+            {
+                _iecClient = new Iec104Client(
+                    Settings.IecIp,
+                    Settings.IecPort,
+                    (ushort)Settings.IecCommonAddress,
+                    (uint)Settings.IecInformationObjectAddress,
+                    _data,
+                    _setpointSource);
+            }
 
             _modbusReader = new ModbusReader(
                 Settings.ModbusIp,
@@ -341,7 +436,9 @@ namespace HilAutomationSuite
 
             _modbusReader.Start();
 
-            _iecClient.Start();
+            _iecClient?.Start();
+
+            StartEvents();
 
             FollowLive = true;
 
@@ -352,6 +449,8 @@ namespace HilAutomationSuite
 
         public void Stop()
         {
+            _stopReason = "Stop pressed";
+
             StopRun();
 
             Log.Info("Run stopped.");
@@ -359,13 +458,24 @@ namespace HilAutomationSuite
             OnRunningChanged();
         }
 
-        // Stops a run that is still going and saves the settings.
+        // Stops a run that is still going and saves the settings. Waits
+        // for the simulator restore, so closing the window never leaves
+        // injected faults behind.
         public void Shutdown()
         {
+            _stopReason = "window closing";
+
             StopRun();
+
+            DiscardPreparedEvents();
+
+            if (_restoreTask != null && !_restoreTask.Wait(TimeSpan.FromSeconds(60)))
+                Log.Error("The simulator restore did not finish before closing.");
 
             Settings.Save();
         }
+
+        private string _stopReason = "Stop pressed";
 
         private void OnRunningChanged()
         {
@@ -392,6 +502,8 @@ namespace HilAutomationSuite
             StopAutoSave();
 
             Analyze(_live);
+
+            BeginRestore(_stopReason);
         }
 
         private void StopClients()
@@ -402,6 +514,217 @@ namespace HilAutomationSuite
 
             _modbusReader?.Stop();
             _modbusReader = null;
+        }
+
+        // -------------------------------------------------------------
+        // Simulator events
+        // -------------------------------------------------------------
+
+        // The Custom scenario has "@..." lines.
+        public bool ScenarioHasEvents =>
+            IsCustomMode &&
+            TryBuildScenario(out ScenarioDefinition scenario, out _) &&
+            scenario.HasEvents;
+
+        // Reads GET /status (nothing is sent) and works out what the
+        // events will do and how they will be undone. The window shows
+        // the plan; TryStart only accepts the run after
+        // ConfirmSimulatorPlan. Throws InvalidOperationException for
+        // invalid settings and SimulatorUnavailableException when
+        // /status can not be read.
+        public async Task<SimulatorPlan> PrepareSimulatorPlanAsync()
+        {
+            DiscardPreparedEvents();
+
+            if (!ValidateSettings(out string error))
+                throw new InvalidOperationException(error);
+
+            TryBuildScenario(out ScenarioDefinition scenario, out _);
+
+            var client = new SimulatorClient(
+                Settings.SimulatorIp,
+                Settings.SimulatorPort);
+
+            var engine = new ScenarioEventEngine(client, scenario.Events);
+
+            try
+            {
+                SimulatorPlan plan = await engine.PrepareAsync();
+
+                _eventsClient = client;
+                _events = engine;
+                _eventsConfirmed = false;
+
+                return plan;
+            }
+            catch
+            {
+                client.Dispose();
+
+                throw;
+            }
+        }
+
+        // The user has seen the plan of the last PrepareSimulatorPlanAsync
+        // and agreed.
+        public void ConfirmSimulatorPlan()
+        {
+            _eventsConfirmed = _events?.Plan is { CanRun: true };
+        }
+
+        // A plan that was prepared but not started has sent nothing,
+        // so there is nothing to restore.
+        private void DiscardPreparedEvents()
+        {
+            if (_events == null || _events.IsStarted)
+                return;
+
+            _events = null;
+            _eventsConfirmed = false;
+
+            _eventsClient?.Dispose();
+            _eventsClient = null;
+        }
+
+        private void StartEvents()
+        {
+            if (_events == null)
+                return;
+
+            // The run's own data and writer, so a restore that finishes
+            // after the next Start can not write into the next run.
+            SimulationData data = _data;
+            EventCsvWriter? writer = _eventWriter;
+
+            _eventsEndNotified = false;
+            _lastRestore = null;
+            _restoreReported = true;
+
+            _events.Start(
+                () => data.Elapsed,
+                runEvent =>
+                {
+                    data.AddEvent(runEvent);
+                    writer?.Append(runEvent);
+                });
+
+            Log.Info(
+                $"Simulator events started: {_events.Total} events to " +
+                $"{_eventsClient?.BaseAddress}.");
+        }
+
+        // Stops sending events and puts the simulator back, in the
+        // background. The window stays usable; Start waits for it.
+        private void BeginRestore(string reason)
+        {
+            ScenarioEventEngine? engine = _events;
+
+            if (engine == null || !engine.IsStarted)
+                return;
+
+            SimulatorClient? client = _eventsClient;
+            EventCsvWriter? writer = _eventWriter;
+
+            _events = null;
+            _eventsClient = null;
+            _eventWriter = null;
+            _eventsConfirmed = false;
+
+            _restoreReported = false;
+
+            _restoreTask = Task.Run(async () =>
+            {
+                try
+                {
+                    _lastRestore = await engine
+                        .FinishAsync(reason)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Simulator restore failed: {ex.Message}");
+
+                    _lastRestore = new RestoreReport(
+                        true, false, false,
+                        Array.Empty<string>(),
+                        new[] { ex.Message });
+                }
+                finally
+                {
+                    writer?.Dispose();
+                    client?.Dispose();
+                }
+            });
+        }
+
+        // Raised once per run on the UI thread, after the restore.
+        public event Action<RestoreReport>? SimulatorRestored;
+
+        // After the run has stopped the restore still adds events, so
+        // the run gets them too.
+        private void UpdateAfterRestore()
+        {
+            if (_restoreReported || _restoreTask is not { IsCompleted: true } || _live == null)
+                return;
+
+            _restoreReported = true;
+
+            _data.CopyNewSamples(_live.Run);
+
+            if (_lastRestore != null)
+                SimulatorRestored?.Invoke(_lastRestore);
+        }
+
+        // Once the setpoints are through and all events were sent.
+        private void NotifyScenarioEnd()
+        {
+            if (_events == null || !_events.IsDone || _eventsEndNotified)
+                return;
+
+            if (_iecClient != null && !_iecClient.IsFinished)
+                return;
+
+            _eventsEndNotified = true;
+
+            Log.Info(
+                "The scenario is finished. The simulator stays as the " +
+                "scenario left it until you press Stop, which restores it.");
+        }
+
+        public string SimulatorStatusText
+        {
+            get => _simulatorStatusText;
+            private set => SetProperty(ref _simulatorStatusText, value);
+        }
+
+        public bool HasSimulatorStatus
+        {
+            get => _hasSimulatorStatus;
+            private set => SetProperty(ref _hasSimulatorStatus, value);
+        }
+
+        private void UpdateSimulatorStatus()
+        {
+            string text = "";
+
+            if (_events != null && _events.IsStarted)
+            {
+                text = $"Simulator: {_events.Sent}/{_events.Total} events sent" +
+                       (_events.Failed > 0 ? $", {_events.Failed} FAILED" : "");
+            }
+            else if (_restoreTask is { IsCompleted: false })
+            {
+                text = "Simulator: restoring...";
+            }
+            else if (_lastRestore is { Needed: true } restore)
+            {
+                text = restore.Ok
+                    ? "Simulator: restored"
+                    : "Simulator: NOT restored, see the log";
+            }
+
+            HasSimulatorStatus = text.Length > 0;
+            SimulatorStatusText = text;
         }
 
         // -------------------------------------------------------------
@@ -473,6 +796,8 @@ namespace HilAutomationSuite
             _live.Run.EndTime = _data.Elapsed;
 
             WriteAutoSave();
+
+            NotifyScenarioEnd();
 
             if (DateTime.Now >= _nextLiveAnalysis)
             {
@@ -603,6 +928,16 @@ namespace HilAutomationSuite
                 _autoSaveRows = new RunCsvWriter();
 
                 Log.Info($"Recording to {_autoSavePath}");
+
+                // The simulator events go in a file of their own next to
+                // the run, so the columns of the run CSV stay as they are.
+                if (_events != null)
+                {
+                    _eventWriter = new EventCsvWriter(
+                        EventCsv.SidecarPath(_autoSavePath));
+
+                    Log.Info($"Simulator events recorded to {_eventWriter.Path}");
+                }
             }
             catch (Exception ex)
             {
@@ -703,6 +1038,8 @@ namespace HilAutomationSuite
         {
             UpdateLiveRun();
 
+            UpdateAfterRestore();
+
             DrainLog();
 
             UpdateStatus();
@@ -754,6 +1091,7 @@ namespace HilAutomationSuite
         {
             UpdateIecStatus();
             UpdateModbusStatus();
+            UpdateSimulatorStatus();
 
             if (_live == null)
             {
@@ -802,7 +1140,12 @@ namespace HilAutomationSuite
         {
             if (_iecClient == null)
             {
-                SetIecStatus("IEC-104: Stopped", Brushes.Gray);
+                SetIecStatus(
+                    IsRunning
+                        ? "IEC-104: not used (no setpoint steps)"
+                        : "IEC-104: Stopped",
+                    Brushes.Gray);
+
                 return;
             }
 
