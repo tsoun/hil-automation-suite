@@ -1,0 +1,8 @@
+bin/
+obj/
+.vs/
+*.user
+# Recorded runs and runner results are data, not source
+saves/
+results/
+.vscode/
