@@ -11,7 +11,8 @@ HilAutomationSuite.csproj      GUI (WPF)
 Core/                          everything without UI, shared by the GUI and the runner
 Runner/                        HilAutomationSuite.Runner, the headless console runner
 Tests/                         xunit tests with fake lab servers on localhost
-scenarios/  criteria/          T01 staircase, an events-only example, T01 criteria
+scenarios/  criteria/          T01 staircase, an events-only example, ST01 stress test
+                               (every simulator parameter), T01 criteria
 docs/SCENARIOS.md              scenario syntax with simulator events
 ```
 
@@ -27,7 +28,7 @@ dotnet test Tests          # no lab needed: IEC-104, Modbus and the simulator ar
 | File | Content |
 | --- | --- |
 | `<name>.csv` | as before: `timestamp,time_s,setpoint_kW,output_kW,setpoint_sent_s` |
-| `<name>_events.csv` | one row per simulator action: `event,source,line,action,scheduled_s,sent_s,sent_timestamp,completed_s,http_status,ok,request,result`. `scheduled_s` is the time in the scenario, `sent_s` the time the request really went out (same axis as `time_s`), `sent_timestamp` the wall clock. `source` is `scenario` or `restore`. |
+| `<name>_events.csv`   | one row per simulator action: `event,source,line,action,scheduled_s,sent_s,sent_timestamp,completed_s,http_status,ok,request,result`. `scheduled_s` is the time in the scenario, `sent_s` the time the request really went out (same axis as `time_s`), `sent_timestamp` the wall clock. `source` is `scenario` or `restore`. |
 | `<name>_result.json` | (runner only) verdict, steps with their metrics and the events that fell in each, events, criteria checks, restore report |
 
 The GUI loads `<name>_events.csv` together with `<name>.csv` and draws the events as
