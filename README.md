@@ -17,7 +17,8 @@ in a software-in-the-loop lab.**
 
 <sub>A real 19-minute stress run on the lab's hybrid PPC, reopened in the GUI: 15 setpoint
 steps, 52 simulator disturbances (dashed lines, drawn at the moment each one was sent), the
-±50 kW tolerance band, and the response metrics of every step below.</sub>
+±50 kW tolerance band, and the response metrics of every step below. The lab's addresses
+are replaced by placeholders in all screenshots.</sub>
 
 ---
 
@@ -130,13 +131,28 @@ The tool never talks to the plant devices directly. It commands the EMS as a gri
 would, measures the result at the POI, and uses the simulator's HTTP API only to change the
 plant's environment and to read its state.
 
-| Link | Default | Where to change it |
+| Link | Address (`.env`) | Port and IDs |
 | --- | --- | --- |
-| IEC-104 to the EMS | `192.0.2.10:2504`, common address 1, IOA 50943 | GUI, `settings.json`, `--iec-ip` / `--iec-port` |
-| Modbus POI meter | `192.0.2.20:504`, unit 0, register 10126 | GUI, `settings.json`, `--modbus-*` |
-| Simulator HTTP API | `192.0.2.20:8090` | GUI, `settings.json`, `--sim-ip` / `--sim-port` |
+| IEC-104 to the EMS | `HIL_IEC_IP` | port 2504, common address 1, IOA 50943 |
+| Modbus POI meter | `HIL_MODBUS_IP` | port 504, unit 0, register 10126 |
+| Simulator HTTP API | `HIL_SIMULATOR_IP` | port 8090 |
 
-The GUI and the runner share one settings file: `%APPDATA%\HilAutomationSuite\settings.json`.
+The lab's IP addresses are not in the repository. They come from a `.env` file next to
+the project; copy [`.env.example`](.env.example) to start one. Environment variables with
+the same names take precedence over the file. Without either, the tool uses addresses
+from 192.0.2.0/24, a range reserved for documentation that reaches nothing.
+
+These are only defaults. Where an address comes from, highest priority first:
+
+1. The runner's command line: `--iec-ip`, `--modbus-ip`, `--sim-ip`.
+2. `settings.json`, which the GUI writes when you press Start or close the window. It's
+   in `%APPDATA%\HilAutomationSuite\` and is shared by the GUI and the runner.
+3. Environment variables `HIL_IEC_IP`, `HIL_MODBUS_IP`, `HIL_SIMULATOR_IP`.
+4. `.env`, read from the working directory or from next to the program.
+5. The 192.0.2.x placeholders.
+
+Ports, common address, IOA and register are ordinary settings in the GUI and
+`settings.json`.
 
 ## Getting started
 
@@ -146,6 +162,8 @@ Real runs need network access to the lab; the tests don't.
 ```powershell
 git clone https://github.com/tsoun/hil-automation-suite.git
 cd hil-automation-suite
+
+Copy-Item .env.example .env   # then put the lab's addresses in .env
 
 dotnet build            # GUI and Core
 dotnet test Tests       # runs against fake lab servers, no lab needed
@@ -202,7 +220,7 @@ scenario with events starts, the tool reads `GET /status` and prints the plan:
 ```text
 Scenario scenarios/ST01_stress_all_parameters.txt: 15 setpoint steps (19 min 15 s), 52 simulator events.
 
-Simulator: http://192.0.2.20:8090/
+Simulator: http://<simulator-ip>:8090/
 
 Events to send (52), seconds from the start of the run:
   @      40 s  line 39  POST /set-pv-irradiance {"irradiance":60}
@@ -255,7 +273,7 @@ Console output of a real run against the lab:
 
 ```text
 Run started. Recording to results\EV01_real_test.csv
-  13:57:09.266 INFO    Connecting to Modbus device 192.0.2.20:504...
+  13:57:09.266 INFO    Connecting to Modbus device <modbus-ip>:504...
   13:57:09.327 INFO    Modbus connection established.
   t=   5.1 s | no setpoint yet | output 1439.5 kW | events 0/2
   13:57:19.081 INFO    Simulator @10 s: fault meter 504u3 NoAnswer -> HTTP 200 success (sent at 10.010 s, +10 ms vs schedule)
@@ -395,6 +413,7 @@ CSV...** loads `<name>.csv` together with its `<name>_events.csv`.
 ```text
 HilAutomationSuite.csproj   GUI (WPF): view, view model, plot
 Core/                       everything without UI, shared by the GUI and the runner
+  LabEnvironment.cs           lab addresses from the environment or .env
   Iec104Client.cs             IEC-104 client: setpoints, ACT_CON check
   ModbusReader.cs             POI power over Modbus TCP
   StepAnalysis.cs             step detection and metrics
@@ -405,6 +424,7 @@ Runner/                     HilAutomationSuite.Runner, the headless console runn
 Tests/                      xUnit tests with fake IEC-104, Modbus and simulator servers
 scenarios/  criteria/       example scenarios and the T01 criteria
 docs/                       scenario reference, screenshots
+.env.example                template for the lab's addresses (.env itself is not committed)
 ```
 
 ## Testing
@@ -413,7 +433,7 @@ docs/                       scenario reference, screenshots
 dotnet test Tests
 ```
 
-The 84 tests run without the lab. The fakes stand in for each part of it: a first-order
+The 87 tests run without the lab. The fakes stand in for each part of it: a first-order
 plant behind a fake Modbus meter, a fake IEC-104 server that drops the connection after
 `STARTDT` (as the lab's does) and can confirm, refuse or ignore setpoints, and a fake
 simulator API that can fail requests, answer slowly or answer without success. The tests

@@ -11,7 +11,10 @@ namespace HilAutomationSuite
         // IEC-104
         // -------------------------------------------------------------
 
-        private string _iecIp = "192.0.2.10";
+        // Addresses: defaults from the environment or .env (see
+        // LabEnvironment); settings.json overrides them.
+        private string _iecIp = LabEnvironment.Get(
+            LabEnvironment.IecIpKey, LabEnvironment.PlaceholderIecIp);
         private int _iecPort = 2504;
         private int _iecCommonAddress = 1;
         private int _iecInformationObjectAddress = 50943;
@@ -66,7 +69,8 @@ namespace HilAutomationSuite
         // Modbus TCP (POI meter M2)
         // -------------------------------------------------------------
 
-        private string _modbusIp = "192.0.2.20";
+        private string _modbusIp = LabEnvironment.Get(
+            LabEnvironment.ModbusIpKey, LabEnvironment.PlaceholderSimulatorHostIp);
         private int _modbusPort = 504;
         private int _modbusUnitId = 0;
 
@@ -83,7 +87,8 @@ namespace HilAutomationSuite
         // Simulator HTTP API (scenario events and their restore)
         // -------------------------------------------------------------
 
-        private string _simulatorIp = "192.0.2.20";
+        private string _simulatorIp = LabEnvironment.Get(
+            LabEnvironment.SimulatorIpKey, LabEnvironment.PlaceholderSimulatorHostIp);
         private int _simulatorPort = 8090;
 
         public string SimulatorIp { get => _simulatorIp; set => SetProperty(ref _simulatorIp, value); }

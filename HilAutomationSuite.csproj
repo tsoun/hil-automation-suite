@@ -26,6 +26,14 @@
     <ProjectReference Include="Core\HilAutomationSuite.Core.csproj" />
   </ItemGroup>
 
+  <!-- The lab's addresses (not committed, see .env.example), next to the
+       .exe so the GUI finds them however it is started. Only here: a copy
+       in the runner's output would also reach the tests' output. -->
+  <ItemGroup>
+    <None Remove=".env" />
+    <None Include=".env" Condition="Exists('.env')" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="ScottPlot.WPF" Version="5.1.59" />
     <PackageReference Include="WPF-UI" Version="4.0.3" />

@@ -7,3 +7,5 @@ saves/
 results/
 .vscode/
 *_wpftmp.csproj
+# The lab's addresses (the template is .env.example)
+.env

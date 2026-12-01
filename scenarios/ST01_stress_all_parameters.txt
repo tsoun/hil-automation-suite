@@ -11,7 +11,7 @@
 # (saturation): what matters there is the recovery without overshoot.
 #
 # Not used, because they also blind this tool's own measurement (POI meter,
-# Modbus 192.0.2.20:504 unit 0):  fault meter 504u0 ...  and
+# Modbus port 504, unit 0):  fault meter 504u0 ...  and
 # fault server port504 ...
 #
 # "working" is not restored by the tool: section 11 puts it back itself. If

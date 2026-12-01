@@ -56,7 +56,8 @@ namespace HilAutomationSuite.Runner
               --startup-timeout <s>  give up if the first setpoint / sample does not come (default 30)
               --verbose              also print protocol details
 
-            Addresses (default: from the settings)
+            Addresses (default: from the settings; IPs not in the settings come from
+            HIL_IEC_IP, HIL_MODBUS_IP, HIL_SIMULATOR_IP in the environment or in .env)
               --iec-ip <ip>  --iec-port <n>
               --modbus-ip <ip>  --modbus-port <n>  --modbus-unit <n>  --modbus-register <n>
               --sim-ip <ip>  --sim-port <n>  --sim-timeout <seconds>
