@@ -144,8 +144,8 @@ Requirements: Windows 10 or 11 and the [.NET 8 SDK](https://dotnet.microsoft.com
 Real runs need network access to the lab; the tests don't.
 
 ```powershell
-git clone https://github.com/tsoun/hil-automation-suit.git
-cd hil-automation-suit
+git clone https://github.com/tsoun/hil-automation-suite.git
+cd hil-automation-suite
 
 dotnet build            # GUI and Core
 dotnet test Tests       # runs against fake lab servers, no lab needed
