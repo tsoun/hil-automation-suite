@@ -9,6 +9,9 @@
     <!-- Embedded in the .exe; WPF windows without their own Icon use
          it for the title bar and taskbar. -->
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- Name in the file properties of the .exe and in Task Manager. -->
+    <Product>HIL Automation Suite</Product>
+    <AssemblyTitle>HIL Automation Suite</AssemblyTitle>
   </PropertyGroup>
 
   <!-- The other projects live in sub-folders of this one. -->
